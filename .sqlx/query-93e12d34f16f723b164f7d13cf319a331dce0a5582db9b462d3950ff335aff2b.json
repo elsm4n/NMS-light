@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO metrics (\n                   observed_at, device_id, metric_name, series_key, value, unit, labels\n               )\n               SELECT observed_at, device_id, metric_name, series_key, value, unit, labels\n               FROM UNNEST(\n                   $1::timestamptz[], $2::uuid[], $3::text[], $4::text[],\n                   $5::float8[], $6::text[], $7::jsonb[]\n               ) AS batch(observed_at, device_id, metric_name, series_key, value, unit, labels)\n               ON CONFLICT (observed_at, device_id, metric_name, series_key)\n               DO UPDATE SET value = EXCLUDED.value, unit = EXCLUDED.unit, labels = EXCLUDED.labels",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TimestamptzArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "Float8Array",
+        "TextArray",
+        "JsonbArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "93e12d34f16f723b164f7d13cf319a331dce0a5582db9b462d3950ff335aff2b"
+}

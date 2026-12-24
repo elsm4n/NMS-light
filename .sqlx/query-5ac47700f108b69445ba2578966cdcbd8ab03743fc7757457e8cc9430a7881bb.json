@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM alert_rule_endpoints WHERE endpoint_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ac47700f108b69445ba2578966cdcbd8ab03743fc7757457e8cc9430a7881bb"
+}

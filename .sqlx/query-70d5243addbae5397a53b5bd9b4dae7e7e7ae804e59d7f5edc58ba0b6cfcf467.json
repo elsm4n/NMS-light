@@ -1,0 +1,295 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n            id,\n            host(ip_address) AS \"ip_address!\",\n            hostname,\n            sys_name,\n            sys_descr,\n            vendor,\n            device_type,\n            location,\n            group_name,\n            is_enabled,\n            poll_interval_seconds,\n            probe_timeout_ms,\n            tcp_probe_ports as \"tcp_probe_ports!\",\n            snmp_version,\n            snmp_port,\n            ssh_port,\n            last_status,\n            last_checked_at,\n            last_seen_at,\n            consecutive_failures,\n            (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS \"has_snmp_credentials!\",\n            (ssh_private_key_ciphertext IS NOT NULL) AS \"has_ssh_credentials!\",\n            created_at,\n            updated_at\n         FROM devices\n         WHERE deleted_at IS NULL\n           AND ($3::text IS NULL OR last_status = $3)\n           AND ($4::text IS NULL OR group_name = $4)\n           AND ($5::text IS NULL OR device_type = $5)\n           AND ($6::boolean IS NULL OR is_enabled = $6)\n           AND (\n               $7::text IS NULL\n               OR host(ip_address) ILIKE $7 ESCAPE '\\'\n               OR COALESCE(hostname, '') ILIKE $7 ESCAPE '\\'\n               OR COALESCE(sys_name, '') ILIKE $7 ESCAPE '\\'\n               OR COALESCE(vendor, '') ILIKE $7 ESCAPE '\\'\n               OR COALESCE(location, '') ILIKE $7 ESCAPE '\\'\n               OR COALESCE(group_name, '') ILIKE $7 ESCAPE '\\'\n           )\n         ORDER BY ip_address\n         LIMIT $1 OFFSET $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ip_address!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "hostname",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "hostname"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sys_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "sys_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sys_descr",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "sys_descr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "vendor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "vendor"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "device_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "device_type"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "location",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "location"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "group_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "group_name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "is_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "is_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "poll_interval_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "poll_interval_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "probe_timeout_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "probe_timeout_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "tcp_probe_ports!",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "tcp_probe_ports"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "snmp_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_version"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "snmp_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_port"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "ssh_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "ssh_port"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "last_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "last_status"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "last_checked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "last_checked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "consecutive_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "has_snmp_credentials!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 21,
+        "name": "has_ssh_credentials!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 22,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "70d5243addbae5397a53b5bd9b4dae7e7e7ae804e59d7f5edc58ba0b6cfcf467"
+}

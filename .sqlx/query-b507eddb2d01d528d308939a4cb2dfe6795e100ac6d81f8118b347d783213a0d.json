@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT series_key\n                   FROM metrics\n                   WHERE device_id = $1\n                     AND metric_name = $2\n                     AND observed_at >= $3\n                     AND observed_at <= $4\n                   ORDER BY observed_at DESC\n                   LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "series_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "series_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b507eddb2d01d528d308939a4cb2dfe6795e100ac6d81f8118b347d783213a0d"
+}

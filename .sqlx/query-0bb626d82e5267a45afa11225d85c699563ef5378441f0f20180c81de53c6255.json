@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.poll_interval_seconds\n           FROM devices AS d\n           WHERE d.id = $1\n             AND d.is_enabled = TRUE\n             AND d.deleted_at IS NULL\n             AND (NOT ($2::jsonb ? 'group_name')\n                  OR d.group_name = $2::jsonb->>'group_name')\n             AND (NOT ($2::jsonb ? 'device_type')\n                  OR d.device_type = $2::jsonb->>'device_type')\n             AND (NOT ($2::jsonb ? 'device_ids')\n                  OR ($2::jsonb->'device_ids' ? d.id::text))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "poll_interval_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "poll_interval_seconds"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0bb626d82e5267a45afa11225d85c699563ef5378441f0f20180c81de53c6255"
+}

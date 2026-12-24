@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notification_outbox\n           SET status = 'failed', next_attempt_at = now() + ($2::int * interval '1 second'),\n               last_error = $3, updated_at = now()\n           WHERE id = $1 AND status = 'delivering'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "67fe5431028a11031c465ce2c79cdd1b8150116981a2f4b87fd3419d0d2943c0"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notification_outbox (alert_event_id, endpoint_id)\n                       SELECT $1, relation.endpoint_id\n                       FROM alert_rule_endpoints AS relation\n                       JOIN webhook_endpoints AS endpoint ON endpoint.id = relation.endpoint_id\n                       WHERE relation.rule_id = $2\n                         AND endpoint.is_enabled = TRUE\n                         AND endpoint.deleted_at IS NULL\n                       ON CONFLICT (alert_event_id, endpoint_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "751a84400e5d7eb1b8daf5945cc3473e5ac940ebd5a30814a7e3bc71bd3274d8"
+}

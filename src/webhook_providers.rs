@@ -40,6 +40,17 @@ pub(crate) fn request_url(provider: &str, config: &WebhookConfig) -> Result<Stri
     }
 }
 
+pub(crate) fn is_forbidden_webhook_host(host: &str) -> bool {
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    let unbracketed = normalized.trim_start_matches('[').trim_end_matches(']');
+    normalized.is_empty()
+        || unbracketed.parse::<std::net::IpAddr>().is_ok()
+        || normalized == "localhost"
+        || normalized.ends_with(".localhost")
+        || normalized.ends_with(".local")
+        || normalized.ends_with(".internal")
+}
+
 pub(crate) fn validate_provider_url(provider: &str, value: &str) -> Result<(), &'static str> {
     let url = reqwest::Url::parse(value).map_err(|_| "webhook URL is invalid")?;
     if url.scheme() != "https"
@@ -59,7 +70,7 @@ pub(crate) fn validate_provider_url(provider: &str, value: &str) -> Result<(), &
         .ok_or("webhook URL path is invalid")?;
 
     let accepted = match provider {
-        "generic" => true,
+        "generic" => !is_forbidden_webhook_host(host),
         "telegram" => {
             host == "api.telegram.org"
                 && parts.len() == 2
@@ -93,6 +104,7 @@ pub(crate) fn validate_provider_url(provider: &str, value: &str) -> Result<(), &
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn provider_payload(
     provider: &str,
     chat_id: Option<&str>,
@@ -157,6 +169,7 @@ pub(crate) fn generic_payload(event: GenericWebhookPayload<'_>) -> Value {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn alert_message(
     event_id: Uuid,
     device_id: Uuid,

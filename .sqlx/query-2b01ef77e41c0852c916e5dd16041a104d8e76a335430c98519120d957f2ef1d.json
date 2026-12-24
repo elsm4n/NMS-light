@@ -1,0 +1,310 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE devices SET\n            ip_address = $2::inet,\n            hostname = $3,\n            vendor = $4,\n            device_type = $5,\n            location = $6,\n            group_name = $7,\n            is_enabled = $8,\n            poll_interval_seconds = $9,\n            probe_timeout_ms = $10,\n            snmp_version = $11,\n            snmp_port = $12,\n            snmp_v2c_community_ciphertext = $13,\n            snmp_v3_username = $14,\n            snmp_v3_auth_protocol = $15,\n            snmp_v3_auth_secret_ciphertext = $16,\n            snmp_v3_priv_protocol = $17,\n            snmp_v3_priv_secret_ciphertext = $18,\n            ssh_port = $19,\n            ssh_username = $20,\n            ssh_private_key_ciphertext = $21,\n            tcp_probe_ports = COALESCE($22, tcp_probe_ports),\n            updated_at = now()\n         WHERE id = $1 AND deleted_at IS NULL\n         RETURNING\n            id,\n            host(ip_address) AS \"ip_address!\",\n            hostname,\n            sys_name,\n            sys_descr,\n            vendor,\n            device_type,\n            location,\n            group_name,\n            is_enabled,\n            poll_interval_seconds,\n            probe_timeout_ms,\n            tcp_probe_ports as \"tcp_probe_ports!\",\n            snmp_version,\n            snmp_port,\n            ssh_port,\n            last_status,\n            last_checked_at,\n            last_seen_at,\n            consecutive_failures,\n            (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS \"has_snmp_credentials!\",\n            (ssh_private_key_ciphertext IS NOT NULL) AS \"has_ssh_credentials!\",\n            created_at,\n            updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ip_address!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "hostname",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "hostname"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sys_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "sys_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sys_descr",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "sys_descr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "vendor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "vendor"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "device_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "device_type"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "location",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "location"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "group_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "group_name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "is_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "is_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "poll_interval_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "poll_interval_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "probe_timeout_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "probe_timeout_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "tcp_probe_ports!",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "tcp_probe_ports"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "snmp_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_version"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "snmp_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_port"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "ssh_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "ssh_port"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "last_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "last_status"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "last_checked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "last_checked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "last_seen_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "last_seen_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "consecutive_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "has_snmp_credentials!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 21,
+        "name": "has_ssh_credentials!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 22,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Inet",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Int4",
+        "Int4",
+        "Text",
+        "Int4",
+        "Bytea",
+        "Text",
+        "Text",
+        "Bytea",
+        "Text",
+        "Bytea",
+        "Int4",
+        "Text",
+        "Bytea",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "2b01ef77e41c0852c916e5dd16041a104d8e76a335430c98519120d957f2ef1d"
+}

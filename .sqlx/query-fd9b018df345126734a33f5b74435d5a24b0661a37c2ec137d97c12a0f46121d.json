@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH doomed AS (\n                SELECT id\n                FROM notification_outbox\n                WHERE status IN ('delivered', 'dead_letter')\n                  AND COALESCE(delivered_at, updated_at) < $1\n                ORDER BY COALESCE(delivered_at, updated_at) ASC\n                LIMIT $2\n            )\n            DELETE FROM notification_outbox AS o\n            USING doomed\n            WHERE o.id = doomed.id\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd9b018df345126734a33f5b74435d5a24b0661a37c2ec137d97c12a0f46121d"
+}

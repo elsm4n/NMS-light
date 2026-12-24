@@ -28,11 +28,13 @@ Contoh bentuk request:
 }
 ```
 
-Rentang harus positif, berakhir di masa lalu, dan tidak lebih dari 7 hari. Query dibatasi maksimum 501 baris untuk mendeteksi kelebihan; jika lebih dari 500 sampel ditemukan, request ditolak dan rentang perlu dipersempit. Sampel diambil dalam urutan waktu untuk tepat satu `metric_name` dan `series_key` (seri skalar memakai string kosong).
+Rentang harus positif, berakhir di masa lalu, dan tidak lebih dari 7 hari. Query dibatasi maksimum 501 baris untuk mendeteksi kelebihan; jika lebih dari 500 sampel ditemukan, request ditolak dan rentang perlu dipersempit. Sampel diambil dalam urutan waktu untuk tepat satu `metric_name` dan `series_key` (seri skalar memakai string kosong). Bila draft rule memakai wildcard (`series_key: "*"`) atau `ifName=<nama>`, Anda dapat mengirim field opsional `series_key` di root request untuk menunjuk seri konkret (mis. `"ifIndex=2"` atau `"port=443"`), atau membiarkannya kosong agar preflight otomatis menyelesaikan seri terbaru yang cocok pada rentang tersebut.
 
 ## Hasil simulasi
 
-`transitions` berisi hanya perubahan state yang diprediksi, termasuk eskalasi dan pemulihan. Replay dimulai dari state `ok` dengan penghitung nol; state alert aktif saat ini tidak digunakan sebagai baseline. Aturan ambang serta penghitung kegagalan/sukses menggunakan fungsi transisi yang sama dengan evaluasi polling live.
+`endpoint_enabled` menunjukkan apakah endpoint webhook terpilih sedang aktif. Jika `false`, array `warnings` akan menyertakan peringatan bahwa notifikasi live akan ditahan sampai endpoint diaktifkan kembali.
+
+`transitions` berisi hanya perubahan state yang diprediksi, termasuk eskalasi dan pemulihan, beserta flag `would_notify` dan `suppressed_by_cooldown` yang mensimulasikan aturan `cooldown_seconds` identik dengan evaluasi live (eskalasi `warning → critical` dan pemulihan `resolved` tidak pernah ditekan cooldown). Replay dimulai dari state `ok` dengan penghitung nol; state alert aktif saat ini tidak digunakan sebagai baseline. Aturan ambang serta penghitung kegagalan/sukses menggunakan fungsi transisi yang sama dengan evaluasi polling live.
 
 `sample_coverage` menyertakan jumlah sampel, estimasi jumlah sampel berdasar `poll_interval_seconds`, estimasi persentase coverage, dan gap internal. Sebuah gap internal dihitung bila jarak antara dua sampel berurutan lebih dari dua kali interval polling perangkat. Estimasi coverage adalah indikator kasar; ia bukan jaminan bahwa setiap metric memang dipancarkan pada setiap polling.
 
@@ -40,6 +42,6 @@ Rentang harus positif, berakhir di masa lalu, dan tidak lebih dari 7 hari. Query
 
 ## Batas keamanan dan efek samping
 
-Preflight hanya menjalankan query baca untuk perangkat, konfigurasi endpoint, dan metrik. Ia tidak membuat atau mengubah baris `alerts`, `alert_events`, maupun `notification_outbox`; tidak mengirim HTTP, memanggil dispatcher, atau menerbitkan event WebSocket. Validasi webhook hanya memeriksa konfigurasi lokal—tidak melakukan DNS lookup atau koneksi ke provider.
+Preflight hanya menjalankan query baca untuk perangkat, konfigurasi endpoint, dan metrik. Ia tidak membuat atau mengubah baris `alerts`, `alert_events`, maupun `notification_outbox`; tidak mengirim HTTP, memanggil dispatcher, atau menerbitkan event WebSocket. Validasi webhook hanya memeriksa konfigurasi lokal—tidak melakukan DNS lookup atau koneksi ke provider—namun secara statis tetap menolak IP literal (IPv4/IPv6), `localhost`, `.localhost`, `.local`, dan `.internal`.
 
 Rahasia konfigurasi endpoint tidak dikembalikan atau dicatat ke log. URL webhook dan bearer credential tidak dimasukkan ke payload preview; `chat_id` Telegram ditampilkan sebagai `[REDACTED]`. Konfigurasi didekripsi hanya di memori untuk memvalidasi serta merender preview.

@@ -1,0 +1,196 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH candidate AS (\n               SELECT outbox.id\n               FROM notification_outbox AS outbox\n               JOIN webhook_endpoints AS endpoint ON endpoint.id = outbox.endpoint_id\n               WHERE endpoint.is_enabled\n                 AND endpoint.deleted_at IS NULL\n                 AND ((outbox.status IN ('pending', 'failed') AND outbox.next_attempt_at <= now())\n                      OR (outbox.status = 'delivering' AND outbox.updated_at < now() - interval '5 minutes'))\n               ORDER BY outbox.next_attempt_at, outbox.created_at\n               FOR UPDATE SKIP LOCKED\n               LIMIT $1\n           ), claimed AS (\n               UPDATE notification_outbox AS outbox\n               SET status = 'delivering', attempt_count = outbox.attempt_count + 1,\n                   last_error = NULL, updated_at = now()\n               FROM candidate\n               WHERE outbox.id = candidate.id\n               RETURNING outbox.id, outbox.alert_event_id, outbox.endpoint_id, outbox.attempt_count\n           )\n           SELECT claimed.id AS outbox_id, claimed.endpoint_id, claimed.attempt_count,\n                  endpoint.provider, endpoint.config_ciphertext,\n                  event.id AS alert_event_id, event.alert_id, alert.rule_id, alert.device_id,\n                  rule.name AS rule_name, event.from_state, event.to_state, event.metric_value,\n                  event.details AS \"details: JsonValue\", event.occurred_at\n           FROM claimed\n           JOIN webhook_endpoints AS endpoint ON endpoint.id = claimed.endpoint_id\n           JOIN alert_events AS event ON event.id = claimed.alert_event_id\n           JOIN alerts AS alert ON alert.id = event.alert_id\n           JOIN alert_rules AS rule ON rule.id = alert.rule_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "outbox_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notification_outbox",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "endpoint_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "notification_outbox",
+            "name": "endpoint_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "attempt_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "notification_outbox",
+            "name": "attempt_count"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "webhook_endpoints",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "config_ciphertext",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "webhook_endpoints",
+            "name": "config_ciphertext"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "alert_event_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_events",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "alert_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_events",
+            "name": "alert_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "rule_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alerts",
+            "name": "rule_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "device_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alerts",
+            "name": "device_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "rule_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "from_state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_events",
+            "name": "from_state"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "to_state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_events",
+            "name": "to_state"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "metric_value",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "alert_events",
+            "name": "metric_value"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "details: JsonValue",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "alert_events",
+            "name": "details"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_events",
+            "name": "occurred_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "547490871f4b0fc84d708fd43248552186a48c17278332744335ba1c5569021c"
+}

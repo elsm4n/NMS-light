@@ -1,0 +1,185 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE alert_rules\n           SET is_enabled = $2, updated_at = now()\n           WHERE id = $1 AND deleted_at IS NULL\n           RETURNING id, name, metric_name, series_key, comparison, warning_threshold, critical_threshold,\n                     consecutive_failures, recovery_successes, cooldown_seconds,\n                     device_selector as \"device_selector: JsonValue\", is_enabled, created_at, updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "metric_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "metric_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "series_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "series_key"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "comparison",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "comparison"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "warning_threshold",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "warning_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "critical_threshold",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "critical_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "consecutive_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "recovery_successes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "recovery_successes"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "cooldown_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "cooldown_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "device_selector: JsonValue",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "device_selector"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "is_enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "is_enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "aee414b454fb04f2839c19b739fa902f71863b81bb5520ab3954f03e19dfb9bb"
+}

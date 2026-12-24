@@ -66,7 +66,7 @@ cleanup() {
             fi
         fi
         if (( UNIT_FILE_CREATED )); then as_root rm -f "$UNIT_FILE"; fi
-        if (( ENV_FILE_CREATED )); then as_root rm -f "$ENV_FILE"; fi
+        if (( ENV_FILE_CREATED )); then as_root rm -f "$ENV_FILE" "${ENV_FILE}.tmp"; fi
         if (( APP_DIR_CREATED )); then as_root rmdir "$APP_DIR" >/dev/null 2>&1 || true; fi
         if (( APP_BIN_CREATED )); then as_root rm -f "$APP_BIN"; fi
         if (( SERVICE_USER_CREATED )); then as_root userdel --remove "$SERVICE_USER" >/dev/null 2>&1 || true; fi
@@ -248,9 +248,11 @@ case ",${preload//[[:space:]]/}," in
     *,timescaledb,*) ;;
     *)
         preload_updated="${preload:+${preload},}timescaledb"
-        pg_admin -d postgres -v preload="$preload_updated" \
-            -c "ALTER SYSTEM SET shared_preload_libraries TO :'preload';" >/dev/null
+        pg_admin -d postgres -v preload="$preload_updated" >/dev/null <<'SQL'
+ALTER SYSTEM SET shared_preload_libraries = :'preload';
+SQL
         as_root pg_ctlcluster "$PG_VERSION" "$PG_CLUSTER" restart
+        "$PG_ISREADY" -h /var/run/postgresql -p "$PG_PORT" >/dev/null || die "PostgreSQL ${PG_VERSION} tidak kembali siap setelah restart."
         ;;
 esac
 
@@ -301,19 +303,25 @@ systemd_quote() {
     value=${value//\"/\\\"}
     printf '"%s"' "$value"
 }
-cat > "$WORK_DIR/app.env" <<EOF
+cat > "$WORK_DIR/app.env.persistent" <<EOF
 NMS_DATABASE_URL=postgresql://${DB_ROLE}:${DB_PASSWORD}@127.0.0.1:${PG_PORT}/${DB_NAME}
 NMS_LISTEN_ADDR=127.0.0.1:8080
 NMS_JWT_SECRET=$(openssl rand -hex 32)
 NMS_CREDENTIAL_KEY_HEX=$(openssl rand -hex 32)
+EOF
+chmod 0600 "$WORK_DIR/app.env.persistent"
+cp "$WORK_DIR/app.env.persistent" "$WORK_DIR/app.env.bootstrap"
+cat >> "$WORK_DIR/app.env.bootstrap" <<EOF
 NMS_BOOTSTRAP_ADMIN_EMAIL=$(systemd_quote "$admin_email")
 NMS_BOOTSTRAP_ADMIN_PASSWORD=$(systemd_quote "$admin_password")
 EOF
+chmod 0600 "$WORK_DIR/app.env.bootstrap"
 unset admin_password
 as_root install -d -o root -g "$SERVICE_USER" -m 0750 "$APP_DIR"
 APP_DIR_CREATED=1
-as_root install -o root -g "$SERVICE_USER" -m 0640 "$WORK_DIR/app.env" "$ENV_FILE"
+as_root install -o root -g "$SERVICE_USER" -m 0640 "$WORK_DIR/app.env.bootstrap" "$ENV_FILE"
 ENV_FILE_CREATED=1
+rm -f "$WORK_DIR/app.env.bootstrap"
 
 cat > "$WORK_DIR/rust-nms.service" <<'EOF'
 [Unit]
@@ -330,6 +338,8 @@ EnvironmentFile=/etc/rust-nms/app.env
 ExecStart=/usr/local/bin/rust-nms
 Restart=on-failure
 RestartSec=5s
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -362,8 +372,9 @@ done
     die "Aplikasi tidak menjadi ready. Periksa log di atas sebelum mencoba ulang."
 }
 
-# Bootstrap credentials are needed only once; remove them from the persistent service environment.
-as_root sed -i '/^NMS_BOOTSTRAP_ADMIN_EMAIL=/d; /^NMS_BOOTSTRAP_ADMIN_PASSWORD=/d' "$ENV_FILE"
+# Bootstrap credentials are needed only once; replace app.env atomically while preserving 0640 root:rust-nms.
+as_root install -o root -g "$SERVICE_USER" -m 0640 "$WORK_DIR/app.env.persistent" "${ENV_FILE}.tmp"
+as_root mv -f "${ENV_FILE}.tmp" "$ENV_FILE"
 as_root systemctl restart rust-nms.service
 ready=0
 for _ in $(seq 1 30); do

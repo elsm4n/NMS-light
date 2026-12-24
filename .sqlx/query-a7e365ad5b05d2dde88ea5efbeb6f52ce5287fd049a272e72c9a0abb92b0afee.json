@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n                   observed_at,\n                   series_key,\n                   value,\n                   unit,\n                   labels AS \"labels: JsonValue\"\n               FROM metrics\n               WHERE device_id = $1\n                 AND metric_name = $2\n                 AND ($3::text IS NULL OR series_key = $3)\n                 AND observed_at >= $4\n                 AND observed_at <= $5\n               ORDER BY observed_at ASC, series_key ASC\n               LIMIT $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "observed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "observed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "series_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "series_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "value",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "unit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "labels: JsonValue",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "labels"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "a7e365ad5b05d2dde88ea5efbeb6f52ce5287fd049a272e72c9a0abb92b0afee"
+}

@@ -36,12 +36,14 @@ async fn concurrent_chunk_boundary_benchmark() -> anyhow::Result<()> {
         "refusing non-test database {database_name}"
     );
     anyhow::ensure!(
-        server_version.starts_with("17.12"),
-        "expected PostgreSQL 17.12, got {server_version}"
+        server_version.starts_with("17."),
+        "expected PostgreSQL 17.x, got {server_version}"
     );
     anyhow::ensure!(
-        available_timescaledb.as_deref() == Some("2.32.1"),
-        "expected TimescaleDB 2.32.1, got {available_timescaledb:?}"
+        available_timescaledb
+            .as_deref()
+            .is_some_and(|version| version.starts_with("2.")),
+        "expected TimescaleDB 2.x, got {available_timescaledb:?}"
     );
 
     sqlx::migrate!("./migrations").run(&pool).await?;
@@ -49,10 +51,53 @@ async fn concurrent_chunk_boundary_benchmark() -> anyhow::Result<()> {
         sqlx::query_scalar("SELECT extversion FROM pg_extension WHERE extname='timescaledb'")
             .fetch_one(&pool)
             .await?;
-    anyhow::ensure!(installed_timescaledb == "2.32.1");
+    anyhow::ensure!(
+        installed_timescaledb.starts_with("2."),
+        "expected installed TimescaleDB 2.x, got {installed_timescaledb}"
+    );
 
     // Mirrors application startup: create current/future chunks before polling starts.
-    ensure_metrics_chunks_at(&pool, Utc::now()).await?;
+    let startup_time = Utc::now();
+    ensure_metrics_chunks_at(&pool, startup_time).await?;
+    let startup_chunks = chunk_count(&pool).await?;
+    anyhow::ensure!(
+        startup_chunks == 2,
+        "expected startup pre-creation to create exactly 2 chunks (current + next), got {startup_chunks}"
+    );
+
+    // Idempotency: repeated restarts and hourly ticks within the same chunk must not create
+    // additional future chunks.
+    let (current_start, current_end) = chunk_bounds_for(&pool, startup_time).await?;
+    for offset in [
+        ChronoDuration::zero(),
+        ChronoDuration::hours(1),
+        ChronoDuration::hours(2),
+    ] {
+        let probe_time = (current_start + offset).min(current_end - ChronoDuration::seconds(1));
+        ensure_metrics_chunks_at(&pool, probe_time).await?;
+    }
+    ensure_metrics_chunks_at(&pool, current_end - ChronoDuration::seconds(1)).await?;
+    let after_repeated_calls = chunk_count(&pool).await?;
+    anyhow::ensure!(
+        after_repeated_calls == startup_chunks,
+        "repeated ensure_metrics_chunks_at calls grew chunks from {startup_chunks} to {after_repeated_calls}"
+    );
+
+    // Crossing into the pre-created chunk should create exactly one new future chunk and remain
+    // idempotent on subsequent hourly ticks.
+    ensure_metrics_chunks_at(&pool, current_end).await?;
+    let after_boundary_cross = chunk_count(&pool).await?;
+    anyhow::ensure!(
+        after_boundary_cross == startup_chunks + 1,
+        "crossing into the next chunk should create exactly 1 chunk ({} -> {after_boundary_cross})",
+        startup_chunks
+    );
+    ensure_metrics_chunks_at(&pool, current_end + ChronoDuration::hours(1)).await?;
+    anyhow::ensure!(
+        chunk_count(&pool).await? == after_boundary_cross,
+        "hourly tick after boundary crossing unexpectedly created extra chunks"
+    );
+
     let devices = seed_devices(&pool, 500).await?;
     let concurrency = [8, 16, 32];
     let mut target = latest_chunk_end(&pool).await?;
@@ -60,16 +105,16 @@ async fn concurrent_chunk_boundary_benchmark() -> anyhow::Result<()> {
     // Cold control: no target chunk exists when concurrent transactions write devices then metrics.
     for limit in concurrency {
         let metric_name = format!("cold_boundary_{limit}");
-        let previous_sample = target.clone() - ChronoDuration::seconds(1);
-        insert_warmup(&pool, devices[0], previous_sample.clone(), &metric_name).await?;
+        let previous_sample = target - ChronoDuration::seconds(1);
+        insert_warmup(&pool, devices[0], previous_sample, &metric_name).await?;
         anyhow::ensure!(
-            !chunk_exists(&pool, target.clone()).await?,
+            !chunk_exists(&pool, target).await?,
             "cold-path target chunk already existed before concurrent insert"
         );
 
-        let result = run_batch(&pool, &devices, target.clone(), &metric_name, limit).await?;
+        let result = run_batch(&pool, &devices, target, &metric_name, limit).await?;
         anyhow::ensure!(
-            chunk_exists(&pool, target.clone()).await?,
+            chunk_exists(&pool, target).await?,
             "concurrent insert did not create the target chunk"
         );
         anyhow::ensure!(result.successes + result.errors == 500);
@@ -83,7 +128,7 @@ async fn concurrent_chunk_boundary_benchmark() -> anyhow::Result<()> {
             "cold path did not reproduce the expected concurrent chunk-creation deadlock"
         );
         print_result("cold-create", limit, &result);
-        let stored = stored_rows(&pool, target.clone(), &metric_name).await?;
+        let stored = stored_rows(&pool, target, &metric_name).await?;
         println!("cold-create rows: {stored}/500");
         target = chunk_end_for(&pool, target).await?;
     }
@@ -91,19 +136,30 @@ async fn concurrent_chunk_boundary_benchmark() -> anyhow::Result<()> {
     // Fixed path: create the exact next range in a separate transaction before concurrent inserts.
     for limit in concurrency {
         let metric_name = format!("precreated_boundary_{limit}");
-        let previous_sample = target.clone() - ChronoDuration::seconds(1);
-        insert_warmup(&pool, devices[0], previous_sample.clone(), &metric_name).await?;
+        let previous_sample = target - ChronoDuration::seconds(1);
+        insert_warmup(&pool, devices[0], previous_sample, &metric_name).await?;
         anyhow::ensure!(
-            !chunk_exists(&pool, target.clone()).await?,
+            !chunk_exists(&pool, target).await?,
             "pre-create target chunk unexpectedly existed"
         );
 
+        let chunks_before = chunk_count(&pool).await?;
         ensure_metrics_chunks_at(&pool, previous_sample).await?;
         anyhow::ensure!(
-            chunk_exists(&pool, target.clone()).await?,
+            chunk_exists(&pool, target).await?,
             "maintenance helper did not pre-create the target chunk"
         );
-        let result = run_batch(&pool, &devices, target.clone(), &metric_name, limit).await?;
+        anyhow::ensure!(
+            chunk_count(&pool).await? == chunks_before + 1,
+            "maintenance helper should pre-create only the immediate next chunk"
+        );
+        ensure_metrics_chunks_at(&pool, previous_sample).await?;
+        anyhow::ensure!(
+            chunk_count(&pool).await? == chunks_before + 1,
+            "repeated maintenance call for the same window created extra chunks"
+        );
+
+        let result = run_batch(&pool, &devices, target, &metric_name, limit).await?;
         anyhow::ensure!(
             result.errors == 0,
             "pre-created boundary had {} database errors ({} deadlocks)",
@@ -111,14 +167,13 @@ async fn concurrent_chunk_boundary_benchmark() -> anyhow::Result<()> {
             result.deadlocks
         );
         print_result("precreated", limit, &result);
-        let stored = stored_rows(&pool, target.clone(), &metric_name).await?;
+        let stored = stored_rows(&pool, target, &metric_name).await?;
         anyhow::ensure!(
             stored == 500,
             "pre-created boundary stored {stored}/500 rows"
         );
         println!("precreated rows: {stored}/500");
-        let first_precreated_end = chunk_end_for(&pool, target).await?;
-        target = chunk_end_for(&pool, first_precreated_end).await?;
+        target = chunk_end_for(&pool, target).await?;
     }
 
     verify_outbox_remains_pending_without_dispatch(&pool, devices[0]).await?;
@@ -150,6 +205,14 @@ async fn seed_devices(pool: &PgPool, count: usize) -> anyhow::Result<Vec<Uuid>> 
     Ok(ids)
 }
 
+async fn chunk_count(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM timescaledb_information.chunks WHERE hypertable_schema='public' AND hypertable_name='metrics'",
+    )
+    .fetch_one(pool)
+    .await
+}
+
 async fn latest_chunk_end(pool: &PgPool) -> anyhow::Result<DateTime<Utc>> {
     let end: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT max(range_end) FROM timescaledb_information.chunks WHERE hypertable_schema='public' AND hypertable_name='metrics'",
@@ -159,9 +222,12 @@ async fn latest_chunk_end(pool: &PgPool) -> anyhow::Result<DateTime<Utc>> {
     end.ok_or_else(|| anyhow::anyhow!("startup did not create any metrics chunks"))
 }
 
-async fn chunk_end_for(pool: &PgPool, timestamp: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> {
-    let end: Option<DateTime<Utc>> = sqlx::query_scalar(
-        r#"SELECT range_end
+async fn chunk_bounds_for(
+    pool: &PgPool,
+    timestamp: DateTime<Utc>,
+) -> anyhow::Result<(DateTime<Utc>, DateTime<Utc>)> {
+    let bounds: Option<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        r#"SELECT range_start, range_end
            FROM timescaledb_information.chunks
            WHERE hypertable_schema='public' AND hypertable_name='metrics'
              AND range_start <= $1 AND $1 < range_end
@@ -170,7 +236,11 @@ async fn chunk_end_for(pool: &PgPool, timestamp: DateTime<Utc>) -> anyhow::Resul
     .bind(timestamp)
     .fetch_optional(pool)
     .await?;
-    end.ok_or_else(|| anyhow::anyhow!("no metrics chunk contains {timestamp}"))
+    bounds.ok_or_else(|| anyhow::anyhow!("no metrics chunk contains {timestamp}"))
+}
+
+async fn chunk_end_for(pool: &PgPool, timestamp: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> {
+    chunk_bounds_for(pool, timestamp).await.map(|(_, end)| end)
 }
 
 async fn insert_warmup(
@@ -182,7 +252,7 @@ async fn insert_warmup(
     sqlx::query(
         "INSERT INTO metrics (observed_at, device_id, metric_name, value, unit) VALUES ($1, $2, $3, 0, '1')",
     )
-    .bind(observed_at.clone())
+    .bind(observed_at)
     .bind(device_id)
     .bind(metric_name)
     .execute(pool)
@@ -240,7 +310,6 @@ async fn run_batch(
             let pool = pool.clone();
             let barrier = barrier.clone();
             let metric_name = metric_name.to_owned();
-            let observed_at = observed_at.clone();
             tasks.spawn(async move {
                 poll_write(&pool, device_id, observed_at, &metric_name, barrier).await
             });
@@ -288,7 +357,7 @@ async fn poll_write(
         "UPDATE devices SET last_status='up', last_checked_at=$2, last_seen_at=$2 WHERE id=$1",
     )
     .bind(device_id)
-    .bind(observed_at.clone())
+    .bind(observed_at)
     .execute(&mut *transaction)
     .await
     {
@@ -375,7 +444,7 @@ async fn verify_outbox_remains_pending_without_dispatch(
     sqlx::query(
         "INSERT INTO metrics (observed_at, device_id, metric_name, value, unit) VALUES ($1, $2, $3, 1, '1')",
     )
-    .bind(observed_at.clone())
+    .bind(observed_at)
     .bind(device_id)
     .bind(&metric_name)
     .execute(&mut *transaction)

@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint-and-offline:
+    name: Format, Clippy, and Offline SQLx Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check all targets with offline SQLx metadata
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo check --all-targets
+
+      - name: Run Clippy (deny warnings)
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run unit tests offline
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo test --lib
+
+  integration-timescaledb:
+    name: PostgreSQL 17 + TimescaleDB 2.x Integration & E2E Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rust_nms_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d rust_nms_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/rust_nms_ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Apply migrations to compile-time database
+        run: |
+          for file in migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$file"
+          done
+
+      - name: Verify online SQLx compile-time checks
+        run: cargo check --all-targets
+
+      - name: Run integration and E2E suites on clean databases
+        run: |
+          run_clean_db_test() {
+            local db_name="$1"
+            local env_var="$2"
+            local test_target="$3"
+            psql "postgresql://postgres:postgres@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 \
+              -c "DROP DATABASE IF EXISTS ${db_name};" \
+              -c "CREATE DATABASE ${db_name};"
+            env "${env_var}=postgresql://postgres:postgres@127.0.0.1:5432/${db_name}" \
+              cargo test --test "${test_target}" -- --ignored --nocapture
+          }
+
+          run_clean_db_test "rust_nms_e2e_test" "NMS_E2E_TEST_DATABASE_URL" "e2e_http_ws_integration"
+          run_clean_db_test "rust_nms_crud_test" "NMS_CRUD_TEST_DATABASE_URL" "crud_rbac_lifecycle_integration"
+          run_clean_db_test "rust_nms_retention_test" "NMS_RETENTION_TEST_DATABASE_URL" "data_retention_integration"
+          run_clean_db_test "rust_nms_ticket11_test" "NMS_TICKET11_TEST_DATABASE_URL" "snmp_and_wildcard_alerts_integration"
+          run_clean_db_test "rust_nms_chunk_test" "NMS_CHUNK_TEST_DATABASE_URL" "metrics_chunk_boundary"
+
+          NMS_READ_API_TEST_DATABASE_URL="$DATABASE_URL" \
+            cargo test --test read_apis_integration -- --ignored --nocapture
+          NMS_PREFLIGHT_TEST_DATABASE_URL="$DATABASE_URL" \
+            cargo test --lib preflight_does_not_write_alert_tables -- --ignored --nocapture
+          NMS_ALERT_TEST_DATABASE_URL="$DATABASE_URL" \
+            cargo test --lib alert_lifecycle_updates_timestamps_cooldown_and_resolves_stale_alerts -- --ignored --nocapture
+          NMS_AUTH_TEST_DATABASE_URL="$DATABASE_URL" \
+            cargo test --lib login_db_handles_dummy_hash_email_rate_limit_and_parallel_responsiveness -- --ignored --nocapture
+          NMS_WEBHOOK_TEST_DATABASE_URL="$DATABASE_URL" \
+            cargo test --lib concurrent_dispatcher_isolates_slow_endpoint_and_moves_exhausted_to_dead_letter -- --ignored --nocapture

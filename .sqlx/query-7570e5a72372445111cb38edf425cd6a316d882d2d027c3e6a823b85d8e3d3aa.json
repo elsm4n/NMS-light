@@ -1,0 +1,204 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n            id,\n            host(ip_address) AS \"ip_address!\",\n            poll_interval_seconds,\n            probe_timeout_ms,\n            tcp_probe_ports AS \"tcp_probe_ports!\",\n            snmp_version,\n            snmp_port,\n            snmp_v2c_community_ciphertext,\n            snmp_v3_username,\n            snmp_v3_auth_protocol,\n            snmp_v3_auth_secret_ciphertext,\n            snmp_v3_priv_protocol,\n            snmp_v3_priv_secret_ciphertext,\n            ssh_port,\n            ssh_username,\n            ssh_private_key_ciphertext\n         FROM devices\n         WHERE is_enabled = TRUE\n           AND deleted_at IS NULL\n           AND (last_checked_at IS NULL OR\n                last_checked_at <= now() - poll_interval_seconds * interval '1 second')\n           AND id <> ALL($1::uuid[])\n         ORDER BY last_checked_at NULLS FIRST, ip_address\n         LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ip_address!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "poll_interval_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "poll_interval_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "probe_timeout_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "probe_timeout_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tcp_probe_ports!",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "tcp_probe_ports"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "snmp_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "snmp_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_port"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "snmp_v2c_community_ciphertext",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_v2c_community_ciphertext"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "snmp_v3_username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_v3_username"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "snmp_v3_auth_protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_v3_auth_protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "snmp_v3_auth_secret_ciphertext",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_v3_auth_secret_ciphertext"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "snmp_v3_priv_protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_v3_priv_protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "snmp_v3_priv_secret_ciphertext",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "snmp_v3_priv_secret_ciphertext"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "ssh_port",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "ssh_port"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "ssh_username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "ssh_username"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "ssh_private_key_ciphertext",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "devices",
+            "name": "ssh_private_key_ciphertext"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7570e5a72372445111cb38edf425cd6a316d882d2d027c3e6a823b85d8e3d3aa"
+}

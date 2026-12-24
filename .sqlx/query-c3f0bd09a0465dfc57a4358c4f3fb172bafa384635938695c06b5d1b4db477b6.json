@@ -1,0 +1,132 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.name, r.metric_name, COALESCE(r.series_key, '') AS \"series_key!\",\n                  r.comparison, r.warning_threshold, r.critical_threshold,\n                  r.consecutive_failures, r.recovery_successes, r.cooldown_seconds\n           FROM alert_rules AS r\n           JOIN devices AS d ON d.id = $2\n           WHERE r.is_enabled = TRUE\n             AND r.deleted_at IS NULL\n             AND r.metric_name = ANY($1::text[])\n             AND (NOT (r.device_selector ? 'group_name')\n                  OR d.group_name = r.device_selector->>'group_name')\n             AND (NOT (r.device_selector ? 'device_type')\n                  OR d.device_type = r.device_selector->>'device_type')\n             AND (NOT (r.device_selector ? 'device_ids')\n                  OR r.device_selector->'device_ids' ? d.id::text)\n           ORDER BY r.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "metric_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "metric_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "series_key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "comparison",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "comparison"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "warning_threshold",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "warning_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "critical_threshold",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "critical_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "consecutive_failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "recovery_successes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "recovery_successes"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "cooldown_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "alert_rules",
+            "name": "cooldown_seconds"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c3f0bd09a0465dfc57a4358c4f3fb172bafa384635938695c06b5d1b4db477b6"
+}

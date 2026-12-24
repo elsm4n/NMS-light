@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (metric_name, series_key)\n               metric_name,\n               series_key,\n               unit,\n               labels AS \"labels: JsonValue\",\n               value AS last_value,\n               observed_at AS last_observed_at\n           FROM metrics\n           WHERE device_id = $1\n             AND ($2::text IS NULL OR metric_name = $2)\n             AND ($3::timestamptz IS NULL OR observed_at >= $3)\n           ORDER BY metric_name ASC, series_key ASC, observed_at DESC\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "metric_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "metric_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "series_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "series_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "unit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "labels: JsonValue",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "last_value",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_observed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "metrics",
+            "name": "observed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1ac99507faa65e0ea0686d3fd300ea05b84d85578905c091246d7732f1be8009"
+}

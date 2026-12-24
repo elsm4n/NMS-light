@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nms_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nms_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-rust_nms}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - nms_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-nms_user} -d $${POSTGRES_DB:-rust_nms}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  nms_pgdata:

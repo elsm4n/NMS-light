@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO snmp_interface_counters (\n                   device_id, if_index, direction, counter_value, counter_bits, observed_at,\n                   sys_uptime_ticks, discontinuity_ticks\n               )\n               SELECT device_id, if_index, direction, counter_value, counter_bits, observed_at,\n                      sys_uptime_ticks, discontinuity_ticks\n               FROM UNNEST(\n                   $1::uuid[], $2::int4[], $3::text[], $4::text[], $5::int2[],\n                   $6::timestamptz[], $7::int8[], $8::int8[]\n               ) AS batch(\n                   device_id, if_index, direction, counter_value, counter_bits, observed_at,\n                   sys_uptime_ticks, discontinuity_ticks\n               )\n               ON CONFLICT (device_id, if_index, direction) DO UPDATE SET\n                   counter_value = EXCLUDED.counter_value,\n                   counter_bits = EXCLUDED.counter_bits,\n                   observed_at = EXCLUDED.observed_at,\n                   sys_uptime_ticks = EXCLUDED.sys_uptime_ticks,\n                   discontinuity_ticks = EXCLUDED.discontinuity_ticks",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int4Array",
+        "TextArray",
+        "TextArray",
+        "Int2Array",
+        "TimestamptzArray",
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d734e3257f93d1cbc09c24475624a35e77c5d745f6dd7e7ec2ea0794fd1d8a5f"
+}

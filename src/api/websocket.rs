@@ -26,7 +26,7 @@ pub async fn upgrade(
         .split(',')
         .map(str::trim)
         .collect::<Vec<_>>();
-    if !offered.iter().any(|protocol| *protocol == EVENT_PROTOCOL) {
+    if !offered.contains(&EVENT_PROTOCOL) {
         return Err(ApiError::Unauthorized);
     }
     let ticket = offered

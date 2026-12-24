@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE alerts\n               SET state = 'resolved',\n                   consecutive_failures = 0,\n                   consecutive_successes = 0,\n                   state_changed_at = $2,\n                   resolved_at = $2,\n                   updated_at = now()\n               WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0a617e033a5c63584a1c6079453d005c45cc8d44110d8d8b84dc1c3fc2ec8603"
+}

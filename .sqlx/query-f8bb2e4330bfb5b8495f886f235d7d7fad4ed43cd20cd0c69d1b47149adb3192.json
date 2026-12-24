@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH doomed AS (\n                SELECT e.id\n                FROM alert_events AS e\n                WHERE e.occurred_at < $1\n                  AND NOT EXISTS (\n                      SELECT 1\n                      FROM notification_outbox AS o\n                      WHERE o.alert_event_id = e.id\n                  )\n                ORDER BY e.occurred_at ASC\n                LIMIT $2\n            )\n            DELETE FROM alert_events AS e\n            USING doomed\n            WHERE e.id = doomed.id\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8bb2e4330bfb5b8495f886f235d7d7fad4ed43cd20cd0c69d1b47149adb3192"
+}

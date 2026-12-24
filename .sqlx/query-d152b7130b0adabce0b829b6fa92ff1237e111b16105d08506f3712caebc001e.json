@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO alerts (\n                   rule_id, device_id, series_key, state, consecutive_failures, consecutive_successes,\n                   current_value, last_evaluated_at, state_changed_at, opened_at, resolved_at\n               ) VALUES (\n                   $1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $8::timestamptz,\n                   CASE WHEN $4 IN ('warning', 'critical') THEN $8::timestamptz ELSE NULL END,\n                   CASE WHEN $4 = 'resolved' THEN $8::timestamptz ELSE NULL END\n               )\n               ON CONFLICT (rule_id, device_id, series_key) DO UPDATE SET\n                   state = EXCLUDED.state,\n                   consecutive_failures = EXCLUDED.consecutive_failures,\n                   consecutive_successes = EXCLUDED.consecutive_successes,\n                   current_value = EXCLUDED.current_value,\n                   last_evaluated_at = EXCLUDED.last_evaluated_at,\n                   state_changed_at = CASE\n                       WHEN alerts.state IS DISTINCT FROM EXCLUDED.state\n                       THEN EXCLUDED.state_changed_at ELSE alerts.state_changed_at END,\n                   opened_at = CASE\n                       WHEN EXCLUDED.state IN ('warning', 'critical')\n                            AND alerts.state NOT IN ('warning', 'critical')\n                       THEN EXCLUDED.opened_at\n                       WHEN EXCLUDED.state IN ('warning', 'critical')\n                       THEN COALESCE(alerts.opened_at, EXCLUDED.opened_at)\n                       ELSE alerts.opened_at END,\n                   resolved_at = CASE\n                       WHEN EXCLUDED.state = 'resolved' AND alerts.state <> 'resolved'\n                       THEN EXCLUDED.resolved_at\n                       WHEN EXCLUDED.state IN ('warning', 'critical') THEN NULL\n                       ELSE alerts.resolved_at END,\n                   updated_at = now()\n               RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alerts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Float8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d152b7130b0adabce0b829b6fa92ff1237e111b16105d08506f3712caebc001e"
+}

@@ -6,7 +6,9 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    alerting::{advance_state, threshold_state},
+    alerting::{
+        advance_state, should_queue_notification, should_update_last_notified_at, threshold_state,
+    },
     auth::AuthUser,
     error::ApiError,
     state::AppState,
@@ -26,6 +28,8 @@ pub(super) struct AlertPreflightRequest {
     rule: AlertRuleWrite,
     device_id: Uuid,
     endpoint_id: Uuid,
+    #[serde(default)]
+    series_key: Option<String>,
     start_at: DateTime<Utc>,
     end_at: DateTime<Utc>,
 }
@@ -40,6 +44,7 @@ struct MetricSample {
 struct WebhookEndpointRow {
     provider: String,
     config_ciphertext: Vec<u8>,
+    is_enabled: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -48,6 +53,8 @@ struct AlertTransition {
     metric_value: Option<f64>,
     from_state: String,
     to_state: String,
+    would_notify: bool,
+    suppressed_by_cooldown: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -86,6 +93,8 @@ pub(super) struct AlertPreflightResponse {
     device_id: Uuid,
     metric_name: String,
     series_key: String,
+    endpoint_enabled: bool,
+    warnings: Vec<String>,
     range: PreflightRange,
     sample_coverage: SampleCoverage,
     transitions: Vec<AlertTransition>,
@@ -124,9 +133,9 @@ pub(super) async fn preflight(
 
     let endpoint = sqlx::query_as!(
         WebhookEndpointRow,
-        r#"SELECT provider, config_ciphertext
+        r#"SELECT provider, config_ciphertext, is_enabled
            FROM webhook_endpoints
-           WHERE id = $1"#,
+           WHERE id = $1 AND deleted_at IS NULL"#,
         request.endpoint_id
     )
     .fetch_optional(&state.db)
@@ -141,7 +150,26 @@ pub(super) async fn preflight(
         serde_json::from_slice(&plaintext).map_err(|_| ApiError::Internal)?;
     validate_endpoint_config(&endpoint.provider, &credentials)?;
 
-    let series_key = request.rule.series_key.as_deref().unwrap_or("");
+    let mut warnings = Vec::new();
+    if !endpoint.is_enabled {
+        warnings.push(
+            "Selected webhook endpoint is currently disabled; live notifications will be held until it is re-enabled."
+                .to_owned(),
+        );
+    }
+
+    let series_key = resolve_preflight_series_key(
+        &state,
+        request.device_id,
+        &request.rule.metric_name,
+        request.rule.series_key.as_deref(),
+        request.series_key.as_deref(),
+        request.start_at,
+        request.end_at,
+        &mut warnings,
+    )
+    .await?;
+
     let samples = sqlx::query_as!(
         MetricSample,
         r#"SELECT observed_at, value
@@ -165,7 +193,7 @@ pub(super) async fn preflight(
     validate_sample_count(&samples)?;
     if samples.iter().any(|sample| !sample.value.is_finite()) {
         return Err(ApiError::BadRequest(
-            "histori memuat nilai metrik non-finit dan tidak dapat dipratinjau",
+            "metric history contains non-finite values and cannot be previewed",
         ));
     }
 
@@ -188,11 +216,14 @@ pub(super) async fn preflight(
             metric_value: samples.last().map(|sample| sample.value),
             from_state: "ok".to_owned(),
             to_state: "warning".to_owned(),
+            would_notify: true,
+            suppressed_by_cooldown: false,
         });
     let notification_preview = render_notification_preview(
         &endpoint.provider,
         &credentials,
         &request.rule,
+        &series_key,
         request.device_id,
         &preview_transition,
         example_only,
@@ -201,7 +232,9 @@ pub(super) async fn preflight(
     Ok(Json(AlertPreflightResponse {
         device_id: request.device_id,
         metric_name: request.rule.metric_name,
-        series_key: series_key.to_owned(),
+        series_key,
+        endpoint_enabled: endpoint.is_enabled,
+        warnings,
         range: PreflightRange {
             start_at: request.start_at,
             end_at: request.end_at,
@@ -210,11 +243,100 @@ pub(super) async fn preflight(
         transitions,
         notification_preview,
         preview_note: if example_only {
-            "Tidak ada transisi pada histori ini; payload hanya contoh format, bukan notifikasi yang diprediksi."
+            "No transitions occurred in this history window; the payload is an example format only, not a predicted notification."
         } else {
-            "ID alert pada payload adalah penanda preview; ID aktual dibuat saat transisi live."
+            "Alert IDs in the preview payload are placeholders; real IDs are generated on live transitions."
         },
     }))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_preflight_series_key(
+    state: &AppState,
+    device_id: Uuid,
+    metric_name: &str,
+    rule_series_key: Option<&str>,
+    requested_series_key: Option<&str>,
+    start_at: DateTime<Utc>,
+    end_at: DateTime<Utc>,
+    warnings: &mut Vec<String>,
+) -> Result<String, ApiError> {
+    if let Some(explicit) = requested_series_key {
+        let trimmed = explicit.trim();
+        if trimmed.is_empty()
+            || trimmed == "*"
+            || trimmed.starts_with("ifName=")
+            || trimmed.len() > 128
+            || trimmed.chars().any(char::is_control)
+        {
+            return Err(ApiError::BadRequest(
+                "preflight target series_key must be a concrete series identifier",
+            ));
+        }
+        return Ok(trimmed.to_owned());
+    }
+
+    match rule_series_key {
+        Some("*") => {
+            let discovered = sqlx::query_scalar!(
+                r#"SELECT series_key
+                   FROM metrics
+                   WHERE device_id = $1
+                     AND metric_name = $2
+                     AND observed_at >= $3
+                     AND observed_at <= $4
+                   ORDER BY observed_at DESC
+                   LIMIT 1"#,
+                device_id,
+                metric_name,
+                start_at,
+                end_at
+            )
+            .fetch_optional(&state.db)
+            .await?;
+            match discovered {
+                Some(key) => {
+                    warnings.push(format!(
+                        "Rule uses wildcard '*'; preflight simulated the most recent series '{key}' (pass a top-level series_key to target a specific series)."
+                    ));
+                    Ok(key)
+                }
+                None => Ok(String::new()),
+            }
+        }
+        Some(selector) if selector.starts_with("ifName=") => {
+            let expected_if_name = selector.trim_start_matches("ifName=");
+            let discovered = sqlx::query_scalar!(
+                r#"SELECT series_key
+                   FROM metrics
+                   WHERE device_id = $1
+                     AND metric_name = $2
+                     AND labels->>'ifName' = $3
+                     AND observed_at >= $4
+                     AND observed_at <= $5
+                   ORDER BY observed_at DESC
+                   LIMIT 1"#,
+                device_id,
+                metric_name,
+                expected_if_name,
+                start_at,
+                end_at
+            )
+            .fetch_optional(&state.db)
+            .await?;
+            match discovered {
+                Some(key) => Ok(key),
+                None => {
+                    warnings.push(format!(
+                        "No historical samples matched label ifName='{expected_if_name}' in the requested preflight window."
+                    ));
+                    Ok(selector.to_owned())
+                }
+            }
+        }
+        Some(exact) => Ok(exact.to_owned()),
+        None => Ok(String::new()),
+    }
 }
 
 fn validate_preflight_window(
@@ -223,15 +345,15 @@ fn validate_preflight_window(
     now: DateTime<Utc>,
 ) -> Result<(), ApiError> {
     if end_at <= start_at {
-        return Err(ApiError::BadRequest("end_at harus setelah start_at"));
+        return Err(ApiError::BadRequest("end_at must be after start_at"));
     }
     if end_at.signed_duration_since(start_at) > MAX_RANGE {
         return Err(ApiError::BadRequest(
-            "rentang waktu preflight tidak boleh melebihi 7 hari",
+            "preflight time range must not exceed 7 days",
         ));
     }
     if end_at > now {
-        return Err(ApiError::BadRequest("end_at harus berada di masa lalu"));
+        return Err(ApiError::BadRequest("end_at must be in the past"));
     }
     Ok(())
 }
@@ -241,7 +363,7 @@ fn validate_endpoint_selection(endpoint_id: Uuid, endpoint_ids: &[Uuid]) -> Resu
         Ok(())
     } else {
         Err(ApiError::BadRequest(
-            "endpoint_id harus tercantum dalam endpoint_ids pada draft rule",
+            "endpoint_id must be listed in rule.endpoint_ids",
         ))
     }
 }
@@ -251,22 +373,23 @@ fn validate_sample_count(samples: &[MetricSample]) -> Result<(), ApiError> {
         Ok(())
     } else {
         Err(ApiError::BadRequest(
-            "histori berisi lebih dari 500 sampel; persempit rentang waktu",
+            "history contains more than 500 samples; narrow the time range",
         ))
     }
 }
 
 fn validate_endpoint_config(provider: &str, credentials: &WebhookConfig) -> Result<(), ApiError> {
     let url = request_url(provider, credentials)
-        .map_err(|_| ApiError::BadRequest("konfigurasi webhook yang dipilih tidak valid"))?;
+        .map_err(|_| ApiError::BadRequest("selected webhook configuration is invalid"))?;
     validate_provider_url(provider, &url)
-        .map_err(|_| ApiError::BadRequest("konfigurasi webhook yang dipilih tidak valid"))
+        .map_err(|_| ApiError::BadRequest("selected webhook configuration is invalid"))
 }
 
 fn replay_samples(rule: &AlertRuleWrite, samples: &[MetricSample]) -> Vec<AlertTransition> {
     let mut state = "ok".to_owned();
     let mut failures = 0;
     let mut successes = 0;
+    let mut last_notified_at: Option<DateTime<Utc>> = None;
     let mut transitions = Vec::new();
 
     for sample in samples {
@@ -285,11 +408,23 @@ fn replay_samples(rule: &AlertRuleWrite, samples: &[MetricSample]) -> Vec<AlertT
             rule.recovery_successes,
         );
         if progress.state != state {
+            let would_notify = should_queue_notification(
+                &state,
+                &progress.state,
+                rule.cooldown_seconds,
+                last_notified_at,
+                sample.observed_at,
+            );
+            if would_notify && should_update_last_notified_at(&progress.state) {
+                last_notified_at = Some(sample.observed_at);
+            }
             transitions.push(AlertTransition {
                 occurred_at: sample.observed_at,
                 metric_value: Some(sample.value),
                 from_state: state,
                 to_state: progress.state.clone(),
+                would_notify,
+                suppressed_by_cooldown: !would_notify,
             });
         }
         state = progress.state;
@@ -342,11 +477,11 @@ fn render_notification_preview(
     provider: &str,
     credentials: &WebhookConfig,
     rule: &AlertRuleWrite,
+    series_key: &str,
     device_id: Uuid,
     transition: &AlertTransition,
     example_only: bool,
 ) -> Result<NotificationPreview, ApiError> {
-    let series_key = rule.series_key.as_deref().unwrap_or("");
     let details = json!({
         "rule_name": rule.name.trim(),
         "metric_name": rule.metric_name,
@@ -379,7 +514,7 @@ fn render_notification_preview(
             &transition.to_state,
             transition.metric_value,
         )
-        .map_err(|_| ApiError::BadRequest("konfigurasi webhook yang dipilih tidak valid"))?
+        .map_err(|_| ApiError::BadRequest("selected webhook configuration is invalid"))?
     };
     let secret_fields_excluded = match provider {
         "telegram" => {
@@ -395,7 +530,7 @@ fn render_notification_preview(
         "slack" | "discord" => vec!["url"],
         _ => {
             return Err(ApiError::BadRequest(
-                "provider webhook yang dipilih tidak didukung",
+                "selected webhook provider is not supported",
             ));
         }
     };
@@ -532,7 +667,55 @@ mod tests {
             ["warning", "critical", "resolved"]
         );
         assert_eq!(transitions[0].from_state, "ok");
+        assert!(transitions[0].would_notify);
+        assert!(!transitions[0].suppressed_by_cooldown);
+        assert!(transitions[1].would_notify);
+        assert!(!transitions[1].suppressed_by_cooldown);
         assert_eq!(transitions[2].from_state, "critical");
+        assert!(transitions[2].would_notify);
+        assert!(!transitions[2].suppressed_by_cooldown);
+    }
+
+    #[test]
+    fn replay_simulates_cooldown_suppression_on_flapping() {
+        let mut rule = test_rule();
+        rule.consecutive_failures = 1;
+        rule.recovery_successes = 1;
+        rule.cooldown_seconds = 300;
+        let samples = [
+            MetricSample {
+                observed_at: timestamp(100),
+                value: 80.0, // ok -> warning (notifies, last_notified = 100)
+            },
+            MetricSample {
+                observed_at: timestamp(130),
+                value: 20.0, // warning -> resolved (notifies, does not reset cooldown)
+            },
+            MetricSample {
+                observed_at: timestamp(200),
+                value: 80.0, // resolved -> warning within 300s cooldown (suppressed)
+            },
+            MetricSample {
+                observed_at: timestamp(230),
+                value: 95.0, // warning -> critical escalation (never suppressed; last_notified = 230)
+            },
+            MetricSample {
+                observed_at: timestamp(260),
+                value: 20.0, // critical -> resolved (notifies)
+            },
+            MetricSample {
+                observed_at: timestamp(600),
+                value: 80.0, // resolved -> warning after 300s cooldown (notifies)
+            },
+        ];
+        let transitions = replay_samples(&rule, &samples);
+        assert_eq!(transitions.len(), 6);
+        assert!(transitions[0].would_notify && !transitions[0].suppressed_by_cooldown);
+        assert!(transitions[1].would_notify && !transitions[1].suppressed_by_cooldown);
+        assert!(!transitions[2].would_notify && transitions[2].suppressed_by_cooldown);
+        assert!(transitions[3].would_notify && !transitions[3].suppressed_by_cooldown);
+        assert!(transitions[4].would_notify && !transitions[4].suppressed_by_cooldown);
+        assert!(transitions[5].would_notify && !transitions[5].suppressed_by_cooldown);
     }
 
     #[test]
@@ -577,11 +760,14 @@ mod tests {
             metric_value: Some(95.0),
             from_state: "ok".to_owned(),
             to_state: "critical".to_owned(),
+            would_notify: true,
+            suppressed_by_cooldown: false,
         };
         let preview = render_notification_preview(
             "telegram",
             &credentials,
             &test_rule(),
+            "",
             Uuid::nil(),
             &transition,
             false,
@@ -598,8 +784,25 @@ mod tests {
 
     #[test]
     fn validates_provider_target_without_sending_a_request() {
-        let config = generic_config("https://127.0.0.1/hook".to_owned());
-        assert!(validate_endpoint_config("generic", &config).is_ok());
+        let public_host = generic_config("https://hooks.example.com/alert".to_owned());
+        assert!(validate_endpoint_config("generic", &public_host).is_ok());
+
+        for forbidden in [
+            "https://127.0.0.1/hook",
+            "https://[::1]/hook",
+            "https://192.168.1.10/hook",
+            "https://localhost/hook",
+            "https://api.localhost/hook",
+            "https://printer.local/hook",
+            "https://metadata.internal/hook",
+            "https://localhost./hook",
+        ] {
+            let config = generic_config(forbidden.to_owned());
+            assert!(
+                validate_endpoint_config("generic", &config).is_err(),
+                "expected static preflight validation to reject {forbidden}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -612,11 +815,14 @@ mod tests {
             metric_value: Some(95.0),
             from_state: "ok".to_owned(),
             to_state: "critical".to_owned(),
+            would_notify: true,
+            suppressed_by_cooldown: false,
         };
         let preview = render_notification_preview(
             "generic",
             &credentials,
             &test_rule(),
+            "",
             Uuid::nil(),
             &transition,
             false,
@@ -685,7 +891,7 @@ mod side_effect_tests {
         let start_at = Utc::now() - Duration::minutes(2);
         let end_at = Utc::now() - Duration::seconds(5);
         let config = serde_json::to_vec(&WebhookConfig {
-            url: Some("https://127.0.0.1/hook".to_owned()),
+            url: Some("https://hooks.example.com/alert".to_owned()),
             bearer_token: Some("must-not-be-returned".to_owned()),
             bot_token: None,
             chat_id: None,
@@ -733,6 +939,7 @@ mod side_effect_tests {
             },
             device_id,
             endpoint_id,
+            series_key: None,
             start_at,
             end_at,
         };
@@ -746,8 +953,12 @@ mod side_effect_tests {
         )
         .await
         .map_err(|error| anyhow::anyhow!("preflight handler failed: {error:?}"))?;
+        assert!(response.0.endpoint_enabled);
+        assert!(response.0.warnings.is_empty());
         assert_eq!(response.0.transitions.len(), 1);
         assert_eq!(response.0.transitions[0].to_state, "warning");
+        assert!(response.0.transitions[0].would_notify);
+        assert!(!response.0.transitions[0].suppressed_by_cooldown);
         assert_eq!(alert_table_counts(&pool).await?, before);
 
         sqlx::query("DELETE FROM metrics WHERE device_id = $1")

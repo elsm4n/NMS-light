@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT if_index, direction, counter_value AS \"counter_value!\", counter_bits,\n                      observed_at, sys_uptime_ticks, discontinuity_ticks\n               FROM snmp_interface_counters\n               WHERE device_id = $1\n               ORDER BY if_index, direction\n               FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "if_index",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "snmp_interface_counters",
+            "name": "if_index"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "direction",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "snmp_interface_counters",
+            "name": "direction"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "counter_value!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "snmp_interface_counters",
+            "name": "counter_value"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "counter_bits",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "snmp_interface_counters",
+            "name": "counter_bits"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "observed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "snmp_interface_counters",
+            "name": "observed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "sys_uptime_ticks",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "snmp_interface_counters",
+            "name": "sys_uptime_ticks"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "discontinuity_ticks",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "snmp_interface_counters",
+            "name": "discontinuity_ticks"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "74a4c18b8de0c8d555d3699f6bb78c9827a284d76bde35ea4b0c579b7d86a1c6"
+}

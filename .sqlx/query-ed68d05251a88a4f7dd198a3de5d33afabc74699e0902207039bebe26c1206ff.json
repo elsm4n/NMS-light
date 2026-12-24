@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(*) AS \"count!\"\n           FROM devices\n           WHERE deleted_at IS NULL\n             AND ($1::text IS NULL OR last_status = $1)\n             AND ($2::text IS NULL OR group_name = $2)\n             AND ($3::text IS NULL OR device_type = $3)\n             AND ($4::boolean IS NULL OR is_enabled = $4)\n             AND (\n                 $5::text IS NULL\n                 OR host(ip_address) ILIKE $5 ESCAPE '\\'\n                 OR COALESCE(hostname, '') ILIKE $5 ESCAPE '\\'\n                 OR COALESCE(sys_name, '') ILIKE $5 ESCAPE '\\'\n                 OR COALESCE(vendor, '') ILIKE $5 ESCAPE '\\'\n                 OR COALESCE(location, '') ILIKE $5 ESCAPE '\\'\n                 OR COALESCE(group_name, '') ILIKE $5 ESCAPE '\\'\n             )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ed68d05251a88a4f7dd198a3de5d33afabc74699e0902207039bebe26c1206ff"
+}

@@ -9,9 +9,12 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use ipnet::IpNet;
-use surge_ping::{Client, Config, ICMP, PingIdentifier, PingSequence, SurgeError};
+use surge_ping::{PingIdentifier, PingSequence, SurgeError};
 use thiserror::Error;
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+
+use crate::state::IcmpClients;
 
 const MAX_DISCOVERY_HOSTS: usize = 1024;
 const ICMP_TIMEOUT: Duration = Duration::from_millis(900);
@@ -23,6 +26,8 @@ pub enum DiscoveryError {
     TooManyHosts,
     #[error("probe concurrency semaphore has been closed")]
     SemaphoreClosed,
+    #[error("discovery scan was cancelled")]
+    Cancelled,
 }
 
 pub fn is_allowed_subnet(requested: &IpNet, allowlist: &[IpNet]) -> bool {
@@ -42,18 +47,35 @@ pub fn targets_for_subnet(subnet: &IpNet) -> Result<Vec<IpAddr>, DiscoveryError>
 
 pub async fn ping_hosts(
     hosts: Vec<IpAddr>,
+    icmp_clients: Arc<IcmpClients>,
     semaphore: Arc<Semaphore>,
     max_concurrency: usize,
+    shutdown: CancellationToken,
 ) -> Result<Vec<IpAddr>, DiscoveryError> {
+    if shutdown.is_cancelled() {
+        return Err(DiscoveryError::Cancelled);
+    }
+
     let results = stream::iter(hosts)
         .map(|address| {
             let semaphore = Arc::clone(&semaphore);
+            let icmp_clients = Arc::clone(&icmp_clients);
+            let shutdown = shutdown.clone();
             async move {
-                let _permit = semaphore
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| DiscoveryError::SemaphoreClosed)?;
-                let reachable = match tokio::time::timeout(ICMP_TIMEOUT, ping_one(address)).await {
+                let permit = tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => return Err(DiscoveryError::Cancelled),
+                    acquired = semaphore.acquire_owned() => {
+                        acquired.map_err(|_| DiscoveryError::SemaphoreClosed)?
+                    }
+                };
+                let _permit = permit;
+                let probe_result = tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => return Err(DiscoveryError::Cancelled),
+                    res = tokio::time::timeout(ICMP_TIMEOUT, ping_one(&icmp_clients, address)) => res,
+                };
+                let reachable = match probe_result {
                     Ok(Ok(())) => true,
                     Ok(Err(error)) => {
                         tracing::debug!(target = %address, error = %error, "ICMP discovery probe failed");
@@ -81,13 +103,8 @@ pub async fn ping_hosts(
     Ok(reachable)
 }
 
-async fn ping_one(address: IpAddr) -> Result<(), SurgeError> {
-    let kind = match address {
-        IpAddr::V4(_) => ICMP::V4,
-        IpAddr::V6(_) => ICMP::V6,
-    };
-    let config = Config::builder().kind(kind).build();
-    let client = Client::new(&config)?;
+async fn ping_one(icmp_clients: &IcmpClients, address: IpAddr) -> Result<(), SurgeError> {
+    let client = icmp_clients.get_or_init(address).await?;
     let identifier = PingIdentifier(NEXT_PING_IDENTIFIER.fetch_add(1, Ordering::Relaxed));
     let mut pinger = client.pinger(address, identifier).await;
     pinger.timeout(ICMP_TIMEOUT);

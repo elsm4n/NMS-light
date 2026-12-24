@@ -6,17 +6,24 @@ use axum::{
     http::StatusCode,
 };
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{auth::AuthUser, crypto::SecretCipher, error::ApiError, state::AppState};
+
+use super::pagination::{Page, default_page, default_per_page, validate_pagination};
+
+const SUPPORTED_DEVICE_TYPES: &[&str] = &["router", "switch", "firewall", "server", "other"];
+const SUPPORTED_DEVICE_STATUSES: &[&str] = &["unknown", "up", "degraded", "down"];
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct DeviceResponse {
     pub id: Uuid,
     pub ip_address: String,
     pub hostname: Option<String>,
+    pub sys_name: Option<String>,
+    pub sys_descr: Option<String>,
     pub vendor: Option<String>,
     pub device_type: String,
     pub location: Option<String>,
@@ -25,37 +32,128 @@ pub struct DeviceResponse {
     pub poll_interval_seconds: i32,
     pub probe_timeout_ms: i32,
     pub tcp_probe_ports: Vec<i32>,
+    pub snmp_version: Option<String>,
+    pub snmp_port: i32,
+    pub ssh_port: i32,
     pub last_status: String,
     pub last_checked_at: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
+    pub consecutive_failures: i32,
     pub has_snmp_credentials: bool,
     pub has_ssh_credentials: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Serialize)]
-pub struct DevicePage {
-    pub items: Vec<DeviceResponse>,
-    pub page: u32,
-    pub per_page: u32,
-    pub total: i64,
-}
+pub type DevicePage = Page<DeviceResponse>;
 
-#[derive(Deserialize)]
-pub struct Pagination {
+#[derive(Debug, Deserialize)]
+pub struct DeviceListQuery {
     #[serde(default = "default_page")]
     page: u32,
     #[serde(default = "default_per_page")]
     per_page: u32,
+    status: Option<String>,
+    group_name: Option<String>,
+    device_type: Option<String>,
+    is_enabled: Option<bool>,
+    q: Option<String>,
 }
 
-fn default_page() -> u32 {
-    1
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
-fn default_per_page() -> u32 {
-    50
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DevicePatch {
+    ip_address: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    hostname: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    vendor: Option<Option<String>>,
+    device_type: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    location: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    group_name: Option<Option<String>>,
+    is_enabled: Option<bool>,
+    poll_interval_seconds: Option<i32>,
+    probe_timeout_ms: Option<i32>,
+    tcp_probe_ports: Option<Vec<i32>>,
+    snmp_port: Option<i32>,
+    ssh_port: Option<i32>,
+}
+
+impl DevicePatch {
+    fn validate(&self) -> Result<Option<IpAddr>, ApiError> {
+        let ip = match self.ip_address.as_deref() {
+            Some(raw) => {
+                let parsed = raw.parse::<IpAddr>().map_err(|_| {
+                    ApiError::BadRequest("ip_address must be a valid IPv4 or IPv6 address")
+                })?;
+                if !is_permitted_device_ip(parsed) {
+                    return Err(ApiError::BadRequest(
+                        "ip_address must not be loopback, unspecified, broadcast, multicast, or link-local",
+                    ));
+                }
+                Some(parsed)
+            }
+            None => None,
+        };
+        if let Some(device_type) = self.device_type.as_deref()
+            && !SUPPORTED_DEVICE_TYPES.contains(&device_type)
+        {
+            return Err(ApiError::BadRequest("device_type is not supported"));
+        }
+        if let Some(interval) = self.poll_interval_seconds
+            && !(5..=86_400).contains(&interval)
+        {
+            return Err(ApiError::BadRequest(
+                "poll_interval_seconds must be between 5 and 86400",
+            ));
+        }
+        if let Some(timeout_ms) = self.probe_timeout_ms
+            && !(100..=60_000).contains(&timeout_ms)
+        {
+            return Err(ApiError::BadRequest(
+                "probe_timeout_ms must be between 100 and 60000",
+            ));
+        }
+        if self
+            .snmp_port
+            .is_some_and(|port| !(1..=65_535).contains(&port))
+            || self
+                .ssh_port
+                .is_some_and(|port| !(1..=65_535).contains(&port))
+        {
+            return Err(ApiError::BadRequest(
+                "SNMP and SSH ports must be between 1 and 65535",
+            ));
+        }
+        if let Some(ports) = &self.tcp_probe_ports {
+            validate_tcp_probe_ports(ports)?;
+        }
+        Ok(ip)
+    }
+}
+
+fn validate_tcp_probe_ports(ports: &[i32]) -> Result<(), ApiError> {
+    let mut unique_ports = HashSet::with_capacity(ports.len());
+    if ports.len() > 32
+        || ports
+            .iter()
+            .any(|port| !(1..=65_535).contains(port) || !unique_ports.insert(port))
+    {
+        return Err(ApiError::BadRequest(
+            "tcp_probe_ports must contain at most 32 unique ports between 1 and 65535",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -116,6 +214,11 @@ impl DeviceWrite {
             .ip_address
             .parse::<IpAddr>()
             .map_err(|_| ApiError::BadRequest("ip_address must be a valid IPv4 or IPv6 address"))?;
+        if !is_permitted_device_ip(ip) {
+            return Err(ApiError::BadRequest(
+                "ip_address must not be loopback, unspecified, broadcast, multicast, or link-local",
+            ));
+        }
 
         if !["router", "switch", "firewall", "server", "other"].contains(&self.device_type.as_str())
         {
@@ -210,7 +313,11 @@ impl DeviceWrite {
                     ));
                 }
                 if let Some(protocol) = self.snmp_v3_priv_protocol.as_deref() {
-                    if !["des", "3des", "aes128", "aes192", "aes256"].contains(&protocol) {
+                    if ![
+                        "des", "3des", "aes128", "aes192", "aes192c", "aes256", "aes256c",
+                    ]
+                    .contains(&protocol)
+                    {
                         return Err(ApiError::BadRequest(
                             "SNMP v3 privacy protocol is not supported",
                         ));
@@ -232,14 +339,14 @@ impl DeviceWrite {
                 if self
                     .snmp_v3_auth_secret
                     .as_ref()
-                    .is_some_and(|value| value.len() > 1024)
+                    .is_some_and(|value| !(8..=1024).contains(&value.len()))
                     || self
                         .snmp_v3_priv_secret
                         .as_ref()
-                        .is_some_and(|value| value.len() > 1024)
+                        .is_some_and(|value| !(8..=1024).contains(&value.len()))
                 {
                     return Err(ApiError::BadRequest(
-                        "SNMP v3 secrets exceed the supported length",
+                        "SNMP v3 secrets must be between 8 and 1024 bytes",
                     ));
                 }
             }
@@ -264,20 +371,85 @@ impl DeviceWrite {
     }
 }
 
+fn is_permitted_device_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_permitted_ipv4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_permitted_ipv4(mapped);
+            }
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unicast_link_local())
+        }
+    }
+}
+
+fn is_permitted_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    !(v4.is_loopback()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_link_local()
+        || v4.octets()[0] == 0)
+}
+
+fn escape_like_pattern(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('%');
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped.push('%');
+    escaped
+}
+
 pub async fn list(
     State(state): State<AppState>,
     _user: AuthUser,
-    Query(pagination): Query<Pagination>,
+    Query(query): Query<DeviceListQuery>,
 ) -> Result<Json<DevicePage>, ApiError> {
-    if pagination.page == 0 || !(1..=100).contains(&pagination.per_page) {
+    let pagination = validate_pagination(query.page, query.per_page)?;
+    if let Some(status) = query.status.as_deref()
+        && !SUPPORTED_DEVICE_STATUSES.contains(&status)
+    {
         return Err(ApiError::BadRequest(
-            "page must be positive and per_page must be between 1 and 100",
+            "status must be unknown, up, degraded, or down",
         ));
     }
-    let offset = i64::from(pagination.page - 1)
-        .checked_mul(i64::from(pagination.per_page))
-        .ok_or(ApiError::BadRequest("page is out of range"))?;
-    let limit = i64::from(pagination.per_page);
+    if let Some(device_type) = query.device_type.as_deref()
+        && !SUPPORTED_DEVICE_TYPES.contains(&device_type)
+    {
+        return Err(ApiError::BadRequest("device_type is not supported"));
+    }
+    let group_name = query
+        .group_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if group_name.is_some_and(|value| value.chars().count() > 128) {
+        return Err(ApiError::BadRequest(
+            "group_name filter cannot exceed 128 characters",
+        ));
+    }
+    let search_pattern = match query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(term) if term.chars().count() > 128 => {
+            return Err(ApiError::BadRequest(
+                "search query q cannot exceed 128 characters",
+            ));
+        }
+        Some(term) => Some(escape_like_pattern(term)),
+        None => None,
+    };
 
     let items = sqlx::query_as!(
         DeviceResponse,
@@ -285,6 +457,8 @@ pub async fn list(
             id,
             host(ip_address) AS "ip_address!",
             hostname,
+            sys_name,
+            sys_descr,
             vendor,
             device_type,
             location,
@@ -293,27 +467,70 @@ pub async fn list(
             poll_interval_seconds,
             probe_timeout_ms,
             tcp_probe_ports as "tcp_probe_ports!",
+            snmp_version,
+            snmp_port,
+            ssh_port,
             last_status,
             last_checked_at,
             last_seen_at,
+            consecutive_failures,
             (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS "has_snmp_credentials!",
             (ssh_private_key_ciphertext IS NOT NULL) AS "has_ssh_credentials!",
             created_at,
             updated_at
          FROM devices
          WHERE deleted_at IS NULL
+           AND ($3::text IS NULL OR last_status = $3)
+           AND ($4::text IS NULL OR group_name = $4)
+           AND ($5::text IS NULL OR device_type = $5)
+           AND ($6::boolean IS NULL OR is_enabled = $6)
+           AND (
+               $7::text IS NULL
+               OR host(ip_address) ILIKE $7 ESCAPE '\'
+               OR COALESCE(hostname, '') ILIKE $7 ESCAPE '\'
+               OR COALESCE(sys_name, '') ILIKE $7 ESCAPE '\'
+               OR COALESCE(vendor, '') ILIKE $7 ESCAPE '\'
+               OR COALESCE(location, '') ILIKE $7 ESCAPE '\'
+               OR COALESCE(group_name, '') ILIKE $7 ESCAPE '\'
+           )
          ORDER BY ip_address
          LIMIT $1 OFFSET $2"#,
-        limit,
-        offset
+        pagination.limit,
+        pagination.offset,
+        query.status.as_deref(),
+        group_name,
+        query.device_type.as_deref(),
+        query.is_enabled,
+        search_pattern.as_deref()
     )
     .fetch_all(&state.db)
     .await?;
 
-    let total = sqlx::query!("SELECT COUNT(*) AS \"count!\" FROM devices WHERE deleted_at IS NULL")
-        .fetch_one(&state.db)
-        .await?
-        .count;
+    let total = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!"
+           FROM devices
+           WHERE deleted_at IS NULL
+             AND ($1::text IS NULL OR last_status = $1)
+             AND ($2::text IS NULL OR group_name = $2)
+             AND ($3::text IS NULL OR device_type = $3)
+             AND ($4::boolean IS NULL OR is_enabled = $4)
+             AND (
+                 $5::text IS NULL
+                 OR host(ip_address) ILIKE $5 ESCAPE '\'
+                 OR COALESCE(hostname, '') ILIKE $5 ESCAPE '\'
+                 OR COALESCE(sys_name, '') ILIKE $5 ESCAPE '\'
+                 OR COALESCE(vendor, '') ILIKE $5 ESCAPE '\'
+                 OR COALESCE(location, '') ILIKE $5 ESCAPE '\'
+                 OR COALESCE(group_name, '') ILIKE $5 ESCAPE '\'
+             )"#,
+        query.status.as_deref(),
+        group_name,
+        query.device_type.as_deref(),
+        query.is_enabled,
+        search_pattern.as_deref()
+    )
+    .fetch_one(&state.db)
+    .await?;
 
     Ok(Json(DevicePage {
         items,
@@ -334,6 +551,8 @@ pub async fn get_one(
             id,
             host(ip_address) AS "ip_address!",
             hostname,
+            sys_name,
+            sys_descr,
             vendor,
             device_type,
             location,
@@ -342,9 +561,13 @@ pub async fn get_one(
             poll_interval_seconds,
             probe_timeout_ms,
             tcp_probe_ports as "tcp_probe_ports!",
+            snmp_version,
+            snmp_port,
+            ssh_port,
             last_status,
             last_checked_at,
             last_seen_at,
+            consecutive_failures,
             (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS "has_snmp_credentials!",
             (ssh_private_key_ciphertext IS NOT NULL) AS "has_ssh_credentials!",
             created_at,
@@ -410,6 +633,8 @@ pub async fn create(
             id,
             host(ip_address) AS "ip_address!",
             hostname,
+            sys_name,
+            sys_descr,
             vendor,
             device_type,
             location,
@@ -418,9 +643,13 @@ pub async fn create(
             poll_interval_seconds,
             probe_timeout_ms,
             tcp_probe_ports as "tcp_probe_ports!",
+            snmp_version,
+            snmp_port,
+            ssh_port,
             last_status,
             last_checked_at,
             last_seen_at,
+            consecutive_failures,
             (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS "has_snmp_credentials!",
             (ssh_private_key_ciphertext IS NOT NULL) AS "has_ssh_credentials!",
             created_at,
@@ -517,6 +746,8 @@ pub async fn update(
             id,
             host(ip_address) AS "ip_address!",
             hostname,
+            sys_name,
+            sys_descr,
             vendor,
             device_type,
             location,
@@ -525,9 +756,13 @@ pub async fn update(
             poll_interval_seconds,
             probe_timeout_ms,
             tcp_probe_ports as "tcp_probe_ports!",
+            snmp_version,
+            snmp_port,
+            ssh_port,
             last_status,
             last_checked_at,
             last_seen_at,
+            consecutive_failures,
             (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS "has_snmp_credentials!",
             (ssh_private_key_ciphertext IS NOT NULL) AS "has_ssh_credentials!",
             created_at,
@@ -562,6 +797,90 @@ pub async fn update(
     Ok(Json(device))
 }
 
+pub async fn patch(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(request): Json<DevicePatch>,
+) -> Result<Json<DeviceResponse>, ApiError> {
+    user.require_inventory_write()?;
+    let ip: Option<ipnet::IpNet> = request.validate()?.map(Into::into);
+    let set_hostname = request.hostname.is_some();
+    let hostname = request.hostname.flatten();
+    let set_vendor = request.vendor.is_some();
+    let vendor = request.vendor.flatten();
+    let set_location = request.location.is_some();
+    let location = request.location.flatten();
+    let set_group_name = request.group_name.is_some();
+    let group_name = request.group_name.flatten();
+
+    let device = sqlx::query_as!(
+        DeviceResponse,
+        r#"UPDATE devices SET
+            ip_address = COALESCE($2::inet, ip_address),
+            hostname = CASE WHEN $3 THEN $4 ELSE hostname END,
+            vendor = CASE WHEN $5 THEN $6 ELSE vendor END,
+            device_type = COALESCE($7, device_type),
+            location = CASE WHEN $8 THEN $9 ELSE location END,
+            group_name = CASE WHEN $10 THEN $11 ELSE group_name END,
+            is_enabled = COALESCE($12, is_enabled),
+            poll_interval_seconds = COALESCE($13, poll_interval_seconds),
+            probe_timeout_ms = COALESCE($14, probe_timeout_ms),
+            tcp_probe_ports = COALESCE($15, tcp_probe_ports),
+            snmp_port = COALESCE($16, snmp_port),
+            ssh_port = COALESCE($17, ssh_port),
+            updated_at = now()
+         WHERE id = $1 AND deleted_at IS NULL
+         RETURNING
+            id,
+            host(ip_address) AS "ip_address!",
+            hostname,
+            sys_name,
+            sys_descr,
+            vendor,
+            device_type,
+            location,
+            group_name,
+            is_enabled,
+            poll_interval_seconds,
+            probe_timeout_ms,
+            tcp_probe_ports as "tcp_probe_ports!",
+            snmp_version,
+            snmp_port,
+            ssh_port,
+            last_status,
+            last_checked_at,
+            last_seen_at,
+            consecutive_failures,
+            (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS "has_snmp_credentials!",
+            (ssh_private_key_ciphertext IS NOT NULL) AS "has_ssh_credentials!",
+            created_at,
+            updated_at"#,
+        id,
+        ip,
+        set_hostname,
+        hostname,
+        set_vendor,
+        vendor,
+        request.device_type,
+        set_location,
+        location,
+        set_group_name,
+        group_name,
+        request.is_enabled,
+        request.poll_interval_seconds,
+        request.probe_timeout_ms,
+        request.tcp_probe_ports.as_deref(),
+        request.snmp_port,
+        request.ssh_port
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+
+    Ok(Json(device))
+}
+
 pub async fn delete(
     State(state): State<AppState>,
     user: AuthUser,
@@ -578,6 +897,77 @@ pub async fn delete(
         return Err(ApiError::NotFound);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn restore(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<DeviceResponse>, ApiError> {
+    user.require_inventory_write()?;
+    let mut transaction = state.db.begin().await?;
+    let existing_deleted_at = sqlx::query_scalar!(
+        "SELECT deleted_at FROM devices WHERE id = $1 FOR UPDATE",
+        id
+    )
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if existing_deleted_at.is_none() {
+        return Err(ApiError::Conflict("device is already active"));
+    }
+
+    let device = sqlx::query_as!(
+        DeviceResponse,
+        r#"UPDATE devices
+           SET deleted_at = NULL, is_enabled = TRUE, updated_at = now()
+           WHERE id = $1 AND deleted_at IS NOT NULL
+           RETURNING
+            id,
+            host(ip_address) AS "ip_address!",
+            hostname,
+            sys_name,
+            sys_descr,
+            vendor,
+            device_type,
+            location,
+            group_name,
+            is_enabled,
+            poll_interval_seconds,
+            probe_timeout_ms,
+            tcp_probe_ports as "tcp_probe_ports!",
+            snmp_version,
+            snmp_port,
+            ssh_port,
+            last_status,
+            last_checked_at,
+            last_seen_at,
+            consecutive_failures,
+            (snmp_version IS NOT NULL AND (snmp_v2c_community_ciphertext IS NOT NULL OR snmp_v3_username IS NOT NULL)) AS "has_snmp_credentials!",
+            (ssh_private_key_ciphertext IS NOT NULL) AS "has_ssh_credentials!",
+            created_at,
+            updated_at"#,
+        id
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Json(device))
+}
+
+fn encrypt_optional(
+    cipher: &SecretCipher,
+    device_id: Uuid,
+    field: &str,
+    plaintext: Option<&str>,
+) -> Result<Option<Vec<u8>>, ApiError> {
+    plaintext
+        .map(|value| {
+            let associated_data = format!("device:{device_id}:{field}");
+            cipher.encrypt(associated_data.as_bytes(), value.as_bytes())
+        })
+        .transpose()
+        .map_err(ApiError::from)
 }
 
 #[cfg(test)]
@@ -615,8 +1005,39 @@ mod tests {
         assert!(valid_device().validate().is_ok());
 
         let mut device = valid_device();
+        device.ip_address = "10.20.30.40".to_owned();
+        assert!(device.validate().is_ok());
+
         device.ip_address = "2001:db8::10".to_owned();
         assert!(device.validate().is_ok());
+
+        device.ip_address = "fd00::10".to_owned();
+        assert!(device.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_unsafe_device_ip_targets() {
+        for forbidden in [
+            "127.0.0.1",
+            "0.0.0.0",
+            "0.1.2.3",
+            "255.255.255.255",
+            "224.0.0.1",
+            "169.254.169.254",
+            "::1",
+            "::",
+            "ff02::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+        ] {
+            let mut device = valid_device();
+            device.ip_address = forbidden.to_owned();
+            assert!(
+                device.validate().is_err(),
+                "{forbidden} should be rejected as a device probe target"
+            );
+        }
     }
 
     #[test]
@@ -669,13 +1090,23 @@ mod tests {
         v3.snmp_version = Some("v3".to_owned());
         v3.snmp_v3_username = Some("monitor".to_owned());
         v3.snmp_v3_auth_protocol = Some("sha256".to_owned());
+        v3.snmp_v3_auth_secret = Some("short7!".to_owned());
+        assert!(v3.validate().is_err());
         v3.snmp_v3_auth_secret = Some("auth-secret".to_owned());
         assert!(v3.validate().is_ok());
 
         v3.snmp_v3_priv_protocol = Some("aes128".to_owned());
         assert!(v3.validate().is_err());
+        v3.snmp_v3_priv_secret = Some("short7!".to_owned());
+        assert!(v3.validate().is_err());
         v3.snmp_v3_priv_secret = Some("privacy-secret".to_owned());
         assert!(v3.validate().is_ok());
+        v3.snmp_v3_priv_protocol = Some("aes192c".to_owned());
+        assert!(v3.validate().is_ok());
+        v3.snmp_v3_priv_protocol = Some("aes256c".to_owned());
+        assert!(v3.validate().is_ok());
+        v3.snmp_v3_priv_protocol = Some("aes512".to_owned());
+        assert!(v3.validate().is_err());
     }
 
     #[test]
@@ -686,19 +1117,35 @@ mod tests {
         device.ssh_private_key = Some("private-key-material".to_owned());
         assert!(device.validate().is_ok());
     }
-}
 
-fn encrypt_optional(
-    cipher: &SecretCipher,
-    device_id: Uuid,
-    field: &str,
-    plaintext: Option<&str>,
-) -> Result<Option<Vec<u8>>, ApiError> {
-    plaintext
-        .map(|value| {
-            let associated_data = format!("device:{device_id}:{field}");
-            cipher.encrypt(associated_data.as_bytes(), value.as_bytes())
-        })
-        .transpose()
-        .map_err(ApiError::from)
+    #[test]
+    fn device_patch_distinguishes_omitted_null_and_present_values() {
+        let patch: super::DevicePatch =
+            serde_json::from_str(r#"{"hostname":"edge-02","location":null,"is_enabled":false}"#)
+                .expect("patch should deserialize");
+        assert!(patch.validate().is_ok());
+        assert_eq!(patch.hostname, Some(Some("edge-02".to_owned())));
+        assert_eq!(patch.location, Some(None));
+        assert_eq!(patch.group_name, None);
+        assert_eq!(patch.is_enabled, Some(false));
+
+        let bad_ip: super::DevicePatch =
+            serde_json::from_str(r#"{"ip_address":"169.254.169.254"}"#)
+                .expect("patch should deserialize");
+        assert!(bad_ip.validate().is_err());
+
+        assert!(
+            serde_json::from_str::<super::DevicePatch>(r#"{"snmp_v2c_community":"secret"}"#)
+                .is_err(),
+            "credential fields must be rejected by DevicePatch"
+        );
+    }
+
+    #[test]
+    fn escapes_sql_like_metacharacters() {
+        assert_eq!(
+            super::escape_like_pattern(r"core_100%\edge"),
+            r"%core\_100\%\\edge%"
+        );
+    }
 }

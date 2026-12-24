@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notification_outbox\n               SET status = 'dead_letter', last_error = $2, updated_at = now()\n               WHERE id = $1 AND status = 'delivering'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "438d0a23253d86d82bb03a95e402a41a9621119b18a7a58ee5cce11cb5052daf"
+}
